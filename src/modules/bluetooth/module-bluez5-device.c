@@ -2218,6 +2218,11 @@ static int set_profile_cb(pa_card *c, pa_card_profile *new_profile) {
 off:
     stop_thread(u);
 
+    /* SFOS: the card may already be "off" (initial profile), then
+     * pa_card_set_profile() does not call us back and u->profile would
+     * stay on the failed profile without a transport. */
+    u->profile = PA_BLUETOOTH_PROFILE_OFF;
+
     pa_assert_se(pa_card_set_profile(u->card, pa_hashmap_get(u->card->profiles, "off"), false) >= 0);
 
     return -PA_ERR_IO;
@@ -2361,7 +2366,13 @@ static void handle_transport_state_change(struct userdata *u, struct pa_bluetoot
 
     pa_assert(u);
     pa_assert(t);
-    pa_assert_se(cp = pa_hashmap_get(u->card->profiles, pa_bluetooth_profile_to_string(t->profile)));
+    /* SFOS: the card can be created without profiles when PulseAudio
+     * starts while the device is already connected (see add_card()). */
+    if (!(cp = pa_hashmap_get(u->card->profiles, pa_bluetooth_profile_to_string(t->profile)))) {
+        pa_log_warn("Card %s has no profile %s, ignoring transport state change",
+                    u->card->name, pa_bluetooth_profile_to_string(t->profile));
+        return;
+    }
 
     oldavail = cp->available;
     /*
@@ -2378,8 +2389,8 @@ static void handle_transport_state_change(struct userdata *u, struct pa_bluetoot
     pa_device_port_set_available(port, get_port_availability(u, PA_DIRECTION_INPUT));
 
     /* Acquire or release transport as needed */
-    acquire = (t->state == PA_BLUETOOTH_TRANSPORT_STATE_PLAYING && u->profile == t->profile);
-    release = (oldavail != PA_AVAILABLE_NO && t->state != PA_BLUETOOTH_TRANSPORT_STATE_PLAYING && u->profile == t->profile);
+    acquire = (t->state == PA_BLUETOOTH_TRANSPORT_STATE_PLAYING && u->profile == t->profile && u->transport);
+    release = (oldavail != PA_AVAILABLE_NO && t->state != PA_BLUETOOTH_TRANSPORT_STATE_PLAYING && u->profile == t->profile && u->transport);
 
     if (acquire && transport_acquire(u, true) >= 0) {
         if (u->source) {
