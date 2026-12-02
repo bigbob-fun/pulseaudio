@@ -24,6 +24,7 @@
 #endif
 
 #include <errno.h>
+#include <string.h>
 
 #include <arpa/inet.h>
 
@@ -2523,7 +2524,12 @@ static pa_hook_result_t transport_state_changed_cb(pa_bluetooth_discovery *y, pa
         }
     }
 
-    if (u->a2dp_reselect && t->device == u->device &&
+    /* SFOS: a transport without a "/sepN" element in its path was configured
+     * by the remote device (a headset switched on again, a car kit that
+     * closes the stream set up by the phone and opens its own one). The
+     * routing policy does not react to it, so select the profile here. */
+    if (t->device == u->device &&
+        (u->a2dp_reselect || (t->path && !strstr(t->path, "/sep"))) &&
         t->profile == PA_BLUETOOTH_PROFILE_A2DP_SINK &&
         t->state == PA_BLUETOOTH_TRANSPORT_STATE_IDLE &&
         !u->transport && u->profile == PA_BLUETOOTH_PROFILE_OFF) {
@@ -2532,8 +2538,8 @@ static pa_hook_result_t transport_state_changed_cb(pa_bluetooth_discovery *y, pa
         u->a2dp_reselect = false;
         if (cp && u->a2dp_reselect_count < 3) {
             u->a2dp_reselect_count++;
-            pa_log_info("A2DP reopened by the remote device, switching card %s back to a2dp_sink (%u/3)",
-                        u->card->name, u->a2dp_reselect_count);
+            pa_log_warn("A2DP transport %s opened by the remote device, switching card %s to a2dp_sink (%u/3)",
+                        t->path, u->card->name, u->a2dp_reselect_count);
             pa_card_set_profile(u->card, cp, false);
         }
     }
