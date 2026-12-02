@@ -1313,7 +1313,9 @@ static int add_sink(struct userdata *u) {
                     pa_assert_not_reached();
                 break;
             case PA_BLUETOOTH_PROFILE_A2DP_SINK:
-                /* Profile switch should have failed */
+                /* SFOS: transport not started yet, see setup_transport() */
+                data.suspend_cause = PA_SUSPEND_IDLE;
+                break;
             case PA_BLUETOOTH_PROFILE_A2DP_SOURCE:
             case PA_BLUETOOTH_PROFILE_OFF:
                 pa_assert_not_reached();
@@ -1410,6 +1412,13 @@ static int setup_transport(struct userdata *u) {
 
     if (u->profile == PA_BLUETOOTH_PROFILE_A2DP_SOURCE || u->profile == PA_BLUETOOTH_PROFILE_HFP_AG || u->profile == PA_BLUETOOTH_PROFILE_HSP_AG)
         transport_acquire(u, true); /* In case of error, the sink/sources will be created suspended */
+    else if (u->profile == PA_BLUETOOTH_PROFILE_A2DP_SINK)
+        /* SFOS: do not start the stream when the profile is selected. Some
+         * car kits reject an AVDTP START right after the connection, which
+         * made the profile switch fail and left the card off. The sink is
+         * created suspended (idle) and the stream is started when audio
+         * is played. */
+        transport_acquire(u, true);
     else {
         int transport_error;
 
