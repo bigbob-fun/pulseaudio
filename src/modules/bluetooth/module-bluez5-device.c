@@ -122,6 +122,9 @@ struct userdata {
     pa_bluetooth_device *device;
     pa_bluetooth_transport *transport;
     bool transport_acquired;
+    /* SFOS: switch back to a2dp_sink when the remote reopens A2DP after a failure */
+    bool a2dp_reselect;
+    unsigned a2dp_reselect_count;
     bool stream_setup_done;
 
     pa_card *card;
@@ -2222,10 +2225,16 @@ static int set_profile_cb(pa_card *c, pa_card_profile *new_profile) {
         if (start_thread(u) < 0)
             goto off;
 
+    if (u->profile == PA_BLUETOOTH_PROFILE_A2DP_SINK)
+        u->a2dp_reselect = false;
+
     return 0;
 
 off:
     stop_thread(u);
+
+    if (*p == PA_BLUETOOTH_PROFILE_A2DP_SINK)
+        u->a2dp_reselect = true;
 
     /* SFOS: the card may already be "off" (initial profile), then
      * pa_card_set_profile() does not call us back and u->profile would
@@ -2492,6 +2501,12 @@ static pa_hook_result_t transport_state_changed_cb(pa_bluetooth_discovery *y, pa
     pa_assert(t);
     pa_assert(u);
 
+    /* SFOS: the A2DP stream of the active profile was closed (e.g. a car kit
+     * rejected the stream start): switch back when the remote reopens it. */
+    if (t == u->transport && t->state <= PA_BLUETOOTH_TRANSPORT_STATE_DISCONNECTED &&
+        u->profile == PA_BLUETOOTH_PROFILE_A2DP_SINK)
+        u->a2dp_reselect = true;
+
     if (t == u->transport && t->state <= PA_BLUETOOTH_TRANSPORT_STATE_DISCONNECTED)
         pa_assert_se(pa_card_set_profile(u->card, pa_hashmap_get(u->card->profiles, "off"), false) >= 0);
 
@@ -2505,6 +2520,21 @@ static pa_hook_result_t transport_state_changed_cb(pa_bluetooth_discovery *y, pa
 
             pa_log_debug("set card profile to %s", pa_bluetooth_profile_to_string(t->profile));
             pa_card_set_profile(u->card, pa_hashmap_get(u->card->profiles, pa_bluetooth_profile_to_string(t->profile)), false);
+        }
+    }
+
+    if (u->a2dp_reselect && t->device == u->device &&
+        t->profile == PA_BLUETOOTH_PROFILE_A2DP_SINK &&
+        t->state == PA_BLUETOOTH_TRANSPORT_STATE_IDLE &&
+        !u->transport && u->profile == PA_BLUETOOTH_PROFILE_OFF) {
+        pa_card_profile *cp = pa_hashmap_get(u->card->profiles, "a2dp_sink");
+
+        u->a2dp_reselect = false;
+        if (cp && u->a2dp_reselect_count < 3) {
+            u->a2dp_reselect_count++;
+            pa_log_info("A2DP reopened by the remote device, switching card %s back to a2dp_sink (%u/3)",
+                        u->card->name, u->a2dp_reselect_count);
+            pa_card_set_profile(u->card, cp, false);
         }
     }
 
