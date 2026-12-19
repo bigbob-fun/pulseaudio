@@ -1789,6 +1789,12 @@ static int start_thread(struct userdata *u) {
         if (u->profile == PA_BLUETOOTH_PROFILE_HFP_AG || u->profile == PA_BLUETOOTH_PROFILE_HSP_AG)
             u->sink->priority = 1500;
 
+        /* BlueZ may have reported the peer volume before we created the sink.
+         * Use it for the initial write instead of forcing the peer to full volume. */
+        if (u->profile == PA_BLUETOOTH_PROFILE_A2DP_SINK && u->sink->set_volume &&
+            u->transport->sink_volume != PA_VOLUME_INVALID)
+            pa_cvolume_set(&u->sink->real_volume, u->sink->sample_spec.channels, u->transport->sink_volume);
+
         pa_sink_put(u->sink);
 
         if (u->sink->set_volume)
@@ -2504,7 +2510,7 @@ static pa_hook_result_t transport_sink_volume_changed_cb(pa_bluetooth_discovery 
     if (t != u->transport)
       return PA_HOOK_OK;
 
-    if (pa_bluetooth_droid_backend(y))
+    if (pa_bluetooth_droid_backend(y) && !pa_bluetooth_profile_is_a2dp(t->profile))
         return PA_HOOK_OK;
 
     volume = t->sink_volume;
@@ -2535,7 +2541,7 @@ static pa_hook_result_t transport_source_volume_changed_cb(pa_bluetooth_discover
     if (t != u->transport)
       return PA_HOOK_OK;
 
-    if (pa_bluetooth_droid_backend(y))
+    if (pa_bluetooth_droid_backend(y) && !pa_bluetooth_profile_is_a2dp(t->profile))
         return PA_HOOK_OK;
 
     volume = t->source_volume;

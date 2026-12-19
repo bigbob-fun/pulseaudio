@@ -51,7 +51,7 @@ struct pa_droid_volume_control {
     pa_time_event *volume_time_event;
 };
 
-static void headset_volume_changed(pa_droid_volume_control *control, int gain) {
+static void headset_volume_changed(pa_droid_volume_control *control, pa_volume_t v) {
     pa_sink_input *si;
     uint32_t idx = 0;
 
@@ -61,18 +61,12 @@ static void headset_volume_changed(pa_droid_volume_control *control, int gain) {
     PA_IDXSET_FOREACH(si, control->core->sink_inputs, idx) {
         if (pa_safe_streq(pa_proplist_gets(si->proplist, PA_PROP_MEDIA_ROLE), "phone")) {
             pa_cvolume volume;
-            pa_volume_t v;
-
-            v = (pa_volume_t) (gain * PA_VOLUME_NORM / HSP_MAX_GAIN);
-
-            /* increment volume by one to correct rounding errors */
-            if (v < PA_VOLUME_NORM)
-                v++;
 
             pa_cvolume_set(&volume, si->sample_spec.channels, v);
 
             pa_log_debug("%s: headset volume changes to %d -> %d",
-                         pa_bluetooth_profile_to_string(control->transport->profile), v, gain);
+                         pa_bluetooth_profile_to_string(control->transport->profile), v,
+                         (int) (v * HSP_MAX_GAIN / PA_VOLUME_NORM));
 
             pa_sink_input_set_volume(si, &volume, true, false);
 
@@ -129,7 +123,9 @@ static pa_hook_result_t sink_input_volume_changed_cb(pa_core *c, pa_sink_input *
                      pa_bluetooth_profile_to_string(control->transport->profile), v, gain);
 
         if (control->transport->set_sink_volume) {
-            control->transport->set_sink_volume(control->transport, gain);
+            /* Native Bluetooth callbacks use PulseAudio volume units. */
+            if (control->transport->sink_volume != v)
+                control->transport->set_sink_volume(control->transport, v);
         } else {
             headset_volume_set(control, (unsigned char) gain);
         }
@@ -230,11 +226,15 @@ static DBusHandlerResult filter_cb(DBusConnection *bus, DBusMessage *m, void *da
 
         if (pa_streq(p, "SpeakerVolume")) {
             unsigned char volume;
+            pa_volume_t v;
 
             pa_assert(dbus_message_iter_get_arg_type(&var_i) == DBUS_TYPE_BYTE);
             dbus_message_iter_get_basic(&var_i, &volume);
             pa_log_debug(BT_VOLUME_INTERFACE " property SpeakerVolume changes to %d", (int) volume);
-            headset_volume_changed(control, (int) volume);
+            /* Only oFono reports a raw speaker gain. Preserve the rounding
+             * correction for conversion back to the 0..15 scale. */
+            v = volume * PA_VOLUME_NORM / HSP_MAX_GAIN;
+            headset_volume_changed(control, v < PA_VOLUME_NORM ? v + 1 : v);
         } else if (pa_streq(p, "MicrophoneVolume")) {
             unsigned char volume;
 
@@ -277,7 +277,7 @@ static pa_hook_result_t transport_sink_volume_changed_cb(pa_bluetooth_discovery 
     pa_assert(t);
     pa_assert(control);
 
-    if (control->transport)
+    if (control->transport == t)
         headset_volume_changed(control, t->sink_volume);
 
     return PA_HOOK_OK;
