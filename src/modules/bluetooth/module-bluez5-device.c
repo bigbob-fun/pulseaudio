@@ -1804,7 +1804,14 @@ static int start_thread(struct userdata *u) {
 
         pa_sink_put(u->sink);
 
-        if (u->sink->set_volume)
+        /* With the droid backend the sink volume does not follow the peer's
+         * AVRCP absolute volume (stays 100%).  When the A2DP sink is re-created
+         * on a transport that already knows the peer volume (e.g. back from a
+         * HFP call), pushing the sink volume would send 127/127 to the headset
+         * and lose the volume the user set on it: keep the peer's volume. */
+        if (u->sink->set_volume &&
+            !(u->profile == PA_BLUETOOTH_PROFILE_A2DP_SINK && pa_bluetooth_droid_backend(u->discovery) &&
+              u->transport && u->transport->sink_volume != PA_VOLUME_INVALID))
             u->sink->set_volume(u->sink);
     }
 
